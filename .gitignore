@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Data files (too large for git)
+source_code/data/
+source_code/results/
+source_code/model/checkpoints/*.pth
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Model files (per project requirements - submit link instead)
+*.pth
+*.pt
+*.bin
+
+# Temporary files
+*.tmp
+*.log

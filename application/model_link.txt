@@ -1,0 +1,15 @@
+# Model Download Link
+# ===================
+# The trained model is NOT included in this submission.
+# Download it from the link below and place it in:
+#   source_code/model/checkpoints/best_model.pth
+
+# Google Drive Link:
+# https://drive.google.com/file/d/YOUR_MODEL_FILE_ID/view?usp=sharing
+
+# Alternative: Hugging Face
+# https://huggingface.co/YOUR_USERNAME/id-photo-unet/resolve/main/best_model.pth
+
+# After downloading, run:
+#   mkdir -p source_code/model/checkpoints
+#   mv best_model.pth source_code/model/checkpoints/
