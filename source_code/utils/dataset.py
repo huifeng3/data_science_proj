@@ -4,7 +4,6 @@ Dataset utilities for loading and preparing data.
 
 import csv
 import random
-import numpy as np
 from pathlib import Path
 
 import torch
@@ -27,6 +26,7 @@ class IDPhotoDataset(Dataset):
         self.image_dir = Path(image_dir)
         self.mask_dir = Path(mask_dir)
         self.image_size = image_size
+        self.augment = augment and split == 'train'
 
         # Load metadata
         self.samples = []
@@ -37,26 +37,18 @@ class IDPhotoDataset(Dataset):
                     self.samples.append(row)
 
         # Transforms
-        train_transforms = [
-            transforms.Resize((image_size, image_size)),
-        ]
-        if augment:
-            train_transforms.extend([
-                transforms.RandomHorizontalFlip(p=0.5),
-                transforms.RandomVerticalFlip(p=0.3),
-                transforms.RandomRotation(degrees=15),
-                transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2),
-            ])
+        train_transforms = []
+        if self.augment:
+            train_transforms.append(
+                transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2)
+            )
         train_transforms.extend([
             transforms.ToTensor(),
             transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
         ])
 
         self.image_transform = transforms.Compose(train_transforms)
-        self.mask_transform = transforms.Compose([
-            transforms.Resize((image_size, image_size)),
-            transforms.ToTensor(),
-        ])
+        self.mask_transform = transforms.ToTensor()
 
     def __len__(self):
         return len(self.samples)
@@ -72,12 +64,21 @@ class IDPhotoDataset(Dataset):
         mask_path = self.mask_dir / sample['mask_path']
         mask = Image.open(mask_path).convert('L')
 
-        # Apply transforms
+        image = image.resize((self.image_size, self.image_size), Image.Resampling.BILINEAR)
+        mask = mask.resize((self.image_size, self.image_size), Image.Resampling.BILINEAR)
+        if self.augment:
+            if random.random() < 0.5:
+                image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                mask = mask.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            if random.random() < 0.25:
+                angle = random.uniform(-8, 8)
+                image = image.rotate(angle, resample=Image.Resampling.BILINEAR,
+                                     fillcolor=(0, 0, 0))
+                mask = mask.rotate(angle, resample=Image.Resampling.BILINEAR, fillcolor=0)
+
         image = self.image_transform(image)
         mask = self.mask_transform(mask)
-
-        # Binarize mask
-        mask = (mask > 0.5).float()
+        mask = mask.clamp(0.0, 1.0)
 
         return image, mask
 

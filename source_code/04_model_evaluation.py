@@ -15,9 +15,11 @@ Outputs:
 
 import os
 import sys
+import argparse
 import numpy as np
 import matplotlib.pyplot as plt
 from pathlib import Path
+import time
 from sklearn.metrics import roc_curve, auc, confusion_matrix
 
 import torch
@@ -37,18 +39,34 @@ BASE_DIR = Path(__file__).parent
 DATA_DIR = BASE_DIR / "data"
 RAW_DIR = DATA_DIR / "raw"
 MODEL_DIR = BASE_DIR / "model"
-RESULTS_DIR = BASE_DIR / "results"
-
-CHECKPOINT_PATH = MODEL_DIR / "checkpoints" / "best_model.pth"
+RESULTS_DIR = BASE_DIR / "results" / "alpha_matting_v1"
 IMAGE_SIZE = 512
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 BATCH_SIZE = 8
 
 
-def load_trained_model():
+def parse_args():
+    parser = argparse.ArgumentParser(description='Evaluate a trained segmentation checkpoint.')
+    parser.add_argument(
+        '--checkpoint-dir',
+        type=Path,
+        default=MODEL_DIR / 'checkpoints' / 'alpha_matting_v1',
+        help='Directory containing best_model.pth. Relative paths are resolved from source_code.'
+    )
+    parser.add_argument('--batch-size', type=int, default=BATCH_SIZE)
+    parser.add_argument(
+        '--results-dir',
+        type=Path,
+        default=None,
+        help='Optional output directory. By default, a unique directory is created under results/evaluations.'
+    )
+    return parser.parse_args()
+
+
+def load_trained_model(checkpoint_path):
     """Load the best trained model."""
-    print(f"Loading model from {CHECKPOINT_PATH}...")
-    checkpoint = torch.load(CHECKPOINT_PATH, map_location=DEVICE)
+    print(f"Loading model from {checkpoint_path}...")
+    checkpoint = torch.load(checkpoint_path, map_location=DEVICE)
 
     model = UNetResNet34(pretrained=False)
     model.load_state_dict(checkpoint['model_state_dict'])
@@ -59,7 +77,7 @@ def load_trained_model():
     print(f"  Val IoU: {checkpoint['val_iou']:.4f}")
     print(f"  Val Dice: {checkpoint['val_dice']:.4f}")
 
-    return model
+    return model, checkpoint
 
 
 def evaluate_on_testset(model, test_loader):
@@ -74,6 +92,8 @@ def evaluate_on_testset(model, test_loader):
     total_dice = 0.0
     total_accuracy = 0.0
     n_batches = 0
+    total_alpha_mae = 0.0
+    total_pixels = 0
 
     with torch.no_grad():
         for images, masks in test_loader:
@@ -91,7 +111,10 @@ def evaluate_on_testset(model, test_loader):
 
             # Store for ROC analysis
             all_probs.extend(outputs.cpu().view(-1).numpy())
-            all_targets.extend(masks.cpu().view(-1).numpy())
+            binary_masks = (masks > 0.5).float()
+            all_targets.extend(binary_masks.cpu().view(-1).numpy())
+            total_alpha_mae += torch.abs(outputs - masks).sum().item()
+            total_pixels += masks.numel()
 
             # Store binary predictions
             preds = (outputs > 0.5).float()
@@ -101,17 +124,16 @@ def evaluate_on_testset(model, test_loader):
     avg_dice = total_dice / n_batches
     avg_accuracy = total_accuracy / n_batches
 
-    print(f"\n  Test Results:")
-    print(f"  ┌─────────────────────────────────┐")
-    print(f"  │ IoU:         {avg_iou:.4f}          │")
-    print(f"  │ Dice Score:  {avg_dice:.4f}          │")
-    print(f"  │ Accuracy:    {avg_accuracy:.4f}          │")
-    print(f"  └─────────────────────────────────┘")
-
+    print("\n  Test Results:")
+    print(f"  IoU:       {avg_iou:.4f}")
+    print(f"  Dice:      {avg_dice:.4f}")
+    print(f"  Accuracy:  {avg_accuracy:.4f}")
+    print(f"  Alpha MAE: {total_alpha_mae / max(total_pixels, 1):.6f}")
     return {
         'iou': avg_iou,
         'dice': avg_dice,
         'accuracy': avg_accuracy,
+        'alpha_mae': total_alpha_mae / max(total_pixels, 1),
         'all_probs': np.array(all_probs),
         'all_targets': np.array(all_targets),
         'all_preds': np.array(all_preds)
@@ -306,26 +328,40 @@ def save_qualitative_results(model, test_loader, output_dir):
     print(f"  Saved to {output_dir}")
 
 
-def main():
+def main(args):
     print("=" * 60)
     print("Step 4: Model Evaluation")
     print("=" * 60)
     print(f"\nDevice: {DEVICE}")
 
-    # Create directories
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    (RESULTS_DIR / "qualitative_results").mkdir(exist_ok=True)
+    checkpoint_dir = args.checkpoint_dir
+    if not checkpoint_dir.is_absolute():
+        checkpoint_dir = BASE_DIR / checkpoint_dir
+    checkpoint_dir = checkpoint_dir.resolve()
+    checkpoint_path = checkpoint_dir / 'best_model.pth'
+    if not checkpoint_path.is_file():
+        raise FileNotFoundError(f'Checkpoint not found: {checkpoint_path}')
+
+    results_dir = args.results_dir
+    if results_dir is None:
+        run_id = f"{checkpoint_dir.name}_{time.strftime('%Y%m%d_%H%M%S')}"
+        results_dir = BASE_DIR / 'results' / 'evaluations' / run_id
+    elif not results_dir.is_absolute():
+        results_dir = BASE_DIR / results_dir
+    results_dir.mkdir(parents=True, exist_ok=False)
+    (results_dir / "qualitative_results").mkdir(exist_ok=True)
 
     # Load model
-    model = load_trained_model()
+    model, checkpoint = load_trained_model(checkpoint_path)
+    image_size = checkpoint.get('config', {}).get('image_size', IMAGE_SIZE)
 
     # Create test dataloader
     test_loader = create_dataloaders(
         raw_images_dir=RAW_DIR / "images",
         raw_masks_dir=RAW_DIR / "masks",
         metadata_file=DATA_DIR / "metadata.csv",
-        batch_size=BATCH_SIZE,
-        image_size=IMAGE_SIZE,
+        batch_size=args.batch_size,
+        image_size=image_size,
         split='test'
     )
 
@@ -333,17 +369,17 @@ def main():
     metrics = evaluate_on_testset(model, test_loader)
 
     # Visualize
-    plot_evaluation_metrics(metrics, RESULTS_DIR / "evaluation_metrics.png")
-    plot_roc_curve(metrics, RESULTS_DIR / "roc_curve.png")
-    plot_confusion_matrix(metrics, RESULTS_DIR / "confusion_matrix.png")
-    plot_test_predictions(model, test_loader, RESULTS_DIR / "test_predictions.png")
-    save_qualitative_results(model, test_loader, RESULTS_DIR / "qualitative_results")
+    plot_evaluation_metrics(metrics, results_dir / "evaluation_metrics.png")
+    plot_roc_curve(metrics, results_dir / "roc_curve.png")
+    plot_confusion_matrix(metrics, results_dir / "confusion_matrix.png")
+    plot_test_predictions(model, test_loader, results_dir / "test_predictions.png")
+    save_qualitative_results(model, test_loader, results_dir / "qualitative_results")
 
     print(f"\n{'='*60}")
     print("Evaluation Complete!")
-    print(f"  All results saved to: {RESULTS_DIR}")
+    print(f"  All results saved to: {results_dir}")
     print(f"{'='*60}")
 
 
 if __name__ == '__main__':
-    main()
+    main(parse_args())

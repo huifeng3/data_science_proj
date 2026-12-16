@@ -72,39 +72,36 @@ def extract_zip(zip_path, extract_dir):
 
 
 def organize_aim500(extracted_dir):
-    """
-    Organize AIM-500 dataset into images/ and masks/ directories.
-    AIM-500 structure: each folder contains image.png and alpha.png
-    """
+    """Copy matching original/mask pairs from the released AIM-500 layout."""
+    import shutil
+
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
     MASKS_DIR.mkdir(parents=True, exist_ok=True)
 
-    count = 0
-    # Walk through extracted folders
-    for root, dirs, files in os.walk(extracted_dir):
-        for fname in files:
-            if fname.lower().endswith('.png'):
-                src = Path(root) / fname
-                parent_folder = Path(root).name
+    original_dir = extracted_dir / "original"
+    mask_dir = extracted_dir / "mask"
+    if not original_dir.is_dir() or not mask_dir.is_dir():
+        raise FileNotFoundError(
+            f"Expected AIM-500 'original' and 'mask' folders under {extracted_dir}; "
+            "check the extracted dataset path."
+        )
 
-                # Determine if this is an image or mask
-                if 'alpha' in fname.lower():
-                    # Rename to consistent format: parent_folder.png
-                    dest = MASKS_DIR / f"{parent_folder}.png"
-                else:
-                    dest = IMAGES_DIR / f"{parent_folder}.png"
+    mask_by_stem = {path.stem: path for path in mask_dir.rglob("*") if path.is_file()}
+    pairs = []
+    for image_path in sorted(path for path in original_dir.rglob("*") if path.is_file()):
+        mask_path = mask_by_stem.get(image_path.stem)
+        if mask_path:
+            pairs.append((image_path, mask_path))
 
-                if not dest.exists():
-                    import shutil
-                    shutil.copy2(src, dest)
-                    count += 1
+    if NUM_IMAGES > 0:
+        pairs = pairs[:NUM_IMAGES]
+    for image_path, mask_path in pairs:
+        shutil.copy2(image_path, IMAGES_DIR / image_path.name)
+        shutil.copy2(mask_path, MASKS_DIR / mask_path.name)
 
-                    if NUM_IMAGES > 0 and count >= NUM_IMAGES * 2:
-                        break
-        if NUM_IMAGES > 0 and count >= NUM_IMAGES * 2:
-            break
-
-    print(f"Organized {count} files into {IMAGES_DIR} and {MASKS_DIR}")
+    print(f"Organized {len(pairs)} matched image/mask pairs into {IMAGES_DIR} and {MASKS_DIR}")
+    if not pairs:
+        raise RuntimeError(f"No matching original/mask filenames found under {extracted_dir}")
 
 
 def generate_metadata():
@@ -112,6 +109,7 @@ def generate_metadata():
     import csv
 
     image_files = sorted([f.name for f in IMAGES_DIR.iterdir() if f.suffix.lower() in ['.png', '.jpg', '.jpeg']])
+    mask_files = {f.stem: f.name for f in MASKS_DIR.iterdir() if f.is_file()}
     metadata_path = DATA_DIR / "metadata.csv"
 
     with open(metadata_path, 'w', newline='') as f:
@@ -128,8 +126,10 @@ def generate_metadata():
 
         for i, img_name in enumerate(image_files):
             base = Path(img_name).stem
-            mask_name = f"{base}.png"
-            mask_path = f"masks/{mask_name}"
+            mask_name = mask_files.get(base)
+            if not mask_name:
+                continue
+            mask_path = f"{mask_name}"
 
             if i < n_train:
                 split = 'train'
@@ -138,7 +138,7 @@ def generate_metadata():
             else:
                 split = 'test'
 
-            writer.writerow([f"images/{img_name}", mask_path, split])
+            writer.writerow([img_name, mask_path, split])
 
     print(f"Generated metadata.csv with {n} entries")
     print(f"  Train: {n_train}, Val: {n_val}, Test: {n - n_train - n_val}")
@@ -150,8 +150,8 @@ def main():
     print("=" * 60)
 
     RAW_DIR.mkdir(parents=True, exist_ok=True)
-    zip_path = DATA_DIR / "aim500.zip"
-    extracted_dir = DATA_DIR / "datasets-aim500-master"
+    zip_path = DATA_DIR / "AIM-500.zip"
+    extracted_dir = DATA_DIR / "AIM-500"
 
     # Download dataset
     if not zip_path.exists():
@@ -162,8 +162,8 @@ def main():
     # Extract
     if not extracted_dir.exists():
         extract_zip(zip_path, DATA_DIR)
-    else:
-        print(f"Already extracted: {extracted_dir}")
+    if not extracted_dir.exists():
+        raise FileNotFoundError(f"Extracted AIM-500 folder not found: {extracted_dir}")
 
     # Organize
     if not IMAGES_DIR.exists() or len(list(IMAGES_DIR.iterdir())) == 0:
@@ -177,6 +177,8 @@ def main():
     # Summary
     n_images = len(list(IMAGES_DIR.iterdir())) if IMAGES_DIR.exists() else 0
     n_masks = len(list(MASKS_DIR.iterdir())) if MASKS_DIR.exists() else 0
+    if n_images == 0 or n_masks == 0:
+        raise RuntimeError("Dataset collection produced no images or masks; check dataset layout.")
     print(f"\nDataset Summary:")
     print(f"  Images: {n_images}")
     print(f"  Masks:  {n_masks}")

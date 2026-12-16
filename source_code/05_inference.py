@@ -31,7 +31,7 @@ from model.unet import UNetResNet34
 # ──────────────────────────────────────────────
 BASE_DIR = Path(__file__).parent
 MODEL_DIR = BASE_DIR / "model"
-CHECKPOINT_PATH = MODEL_DIR / "checkpoints" / "best_model.pth"
+CHECKPOINT_PATH = MODEL_DIR / "checkpoints" / "alpha_matting_v1" / "best_model.pth"
 
 IMAGE_SIZE = 512
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -53,6 +53,12 @@ class IDPhotoGenerator:
     def __init__(self, checkpoint_path=None):
         if checkpoint_path is None:
             checkpoint_path = CHECKPOINT_PATH
+
+        checkpoint_path = Path(checkpoint_path).expanduser()
+        if checkpoint_path.is_dir():
+            checkpoint_path = checkpoint_path / "best_model.pth"
+        if not checkpoint_path.is_file():
+            raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
         print(f"Loading model from {checkpoint_path}...")
         checkpoint = torch.load(checkpoint_path, map_location=DEVICE)
@@ -167,13 +173,16 @@ def main():
     parser.add_argument('--output', type=str, default=None, help='Output photo path')
     parser.add_argument('--bg', type=str, default='blue',
                        help='Background color (white/blue/red/light_blue)')
+    parser.add_argument('--checkpoint', '--checkpoint-dir', dest='checkpoint',
+                       type=str, default=str(CHECKPOINT_PATH),
+                       help='Checkpoint file or directory containing best_model.pth')
     parser.add_argument('--all', action='store_true',
                        help='Generate all background colors')
 
     args = parser.parse_args()
 
     # Initialize generator
-    generator = IDPhotoGenerator()
+    generator = IDPhotoGenerator(args.checkpoint)
 
     # Generate
     if args.all:

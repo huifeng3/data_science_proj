@@ -133,6 +133,33 @@
             flex-wrap: wrap;
         }
 
+        .background-mode {
+            display: flex;
+            gap: 18px;
+            margin: 18px 0 10px;
+            color: #333;
+        }
+
+        .background-image-selection {
+            display: none;
+            margin-top: 14px;
+        }
+
+        .background-image-selection input {
+            display: block;
+            width: 100%;
+            margin: 8px 0;
+        }
+
+        #backgroundPreview {
+            display: none;
+            max-width: 100%;
+            max-height: 180px;
+            margin-top: 10px;
+            border-radius: 8px;
+            object-fit: contain;
+        }
+
         .color-btn {
             width: 60px;
             height: 60px;
@@ -217,6 +244,15 @@
             border-radius: 12px;
             box-shadow: 0 5px 20px rgba(0,0,0,0.1);
             display: none;
+        }
+
+        #maskPreview {
+            display: none;
+            max-width: 100%;
+            max-height: 220px;
+            margin-top: 20px;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
         }
 
         /* Download Button */
@@ -360,7 +396,11 @@
                 <img id="originalPreview" alt="Original preview">
 
                 <div class="color-selection">
-                    <label>Choose Background Color:</label>
+                    <label>Choose Background:</label>
+                    <div class="background-mode">
+                        <label><input type="radio" name="backgroundMode" value="color" checked> Solid color</label>
+                        <label><input type="radio" name="backgroundMode" value="image"> Background image</label>
+                    </div>
                     <div class="color-options">
                         <div class="color-btn active" data-color="blue" style="background: rgb(100, 149, 237);" title="Blue">
                             <span class="color-name">Blue</span>
@@ -374,6 +414,12 @@
                         <div class="color-btn" data-color="light_blue" style="background: rgb(173, 216, 230);" title="Light Blue">
                             <span class="color-name">Light Blue</span>
                         </div>
+                    </div>
+                    <div class="background-image-selection" id="backgroundImageSelection">
+                        <label for="backgroundFile">Upload a background image (JPG/PNG, max 10MB):</label>
+                        <input type="file" id="backgroundFile" accept="image/jpeg,image/png">
+                        <p class="hint">The image is center-cropped to fit the portrait photo.</p>
+                        <img id="backgroundPreview" alt="Selected background preview">
                     </div>
                 </div>
 
@@ -400,6 +446,11 @@
                     </div>
 
                     <img id="previewImage" alt="Generated ID photo">
+
+                    <div class="mask-preview">
+                        <h3 id="maskTitle" style="display: none;">Predicted Alpha Mask</h3>
+                        <img id="maskPreview" alt="Predicted foreground alpha mask">
+                    </div>
 
                     <button class="download-btn" id="downloadBtn">
                         <span>⬇️</span> Download Photo
@@ -438,15 +489,24 @@
         const fileInput = document.getElementById('fileInput');
         const originalPreview = document.getElementById('originalPreview');
         const colorBtns = document.querySelectorAll('.color-btn');
+        const backgroundModeInputs = document.querySelectorAll('input[name="backgroundMode"]');
+        const colorOptions = document.querySelector('.color-options');
+        const backgroundImageSelection = document.getElementById('backgroundImageSelection');
+        const backgroundFileInput = document.getElementById('backgroundFile');
+        const backgroundPreview = document.getElementById('backgroundPreview');
         const generateBtn = document.getElementById('generateBtn');
         const previewImage = document.getElementById('previewImage');
         const previewPlaceholder = document.getElementById('previewPlaceholder');
+        const maskPreview = document.getElementById('maskPreview');
+        const maskTitle = document.getElementById('maskTitle');
         const downloadBtn = document.getElementById('downloadBtn');
         const loading = document.getElementById('loading');
         const statusMessage = document.getElementById('statusMessage');
 
         // State
         let selectedFile = null;
+        let selectedBackgroundFile = null;
+        let backgroundMode = 'color';
         let selectedColor = 'blue';
         let processedImageBase64 = null;
 
@@ -458,6 +518,39 @@
                 selectedColor = btn.dataset.color;
             });
         });
+
+        backgroundModeInputs.forEach(input => {
+            input.addEventListener('change', () => {
+                backgroundMode = input.value;
+                colorOptions.style.display = backgroundMode === 'color' ? 'flex' : 'none';
+                backgroundImageSelection.style.display = backgroundMode === 'image' ? 'block' : 'none';
+                updateGenerateButton();
+            });
+        });
+
+        backgroundFileInput.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (!file) return;
+            if (!['image/jpeg', 'image/png'].includes(file.type)) {
+                showStatus('Please choose a JPG or PNG background image.', 'error');
+                backgroundFileInput.value = '';
+                return;
+            }
+            if (file.size > 10 * 1024 * 1024) {
+                showStatus('Background image too large. Maximum size is 10MB.', 'error');
+                backgroundFileInput.value = '';
+                return;
+            }
+            selectedBackgroundFile = file;
+            backgroundPreview.src = URL.createObjectURL(file);
+            backgroundPreview.style.display = 'block';
+            updateGenerateButton();
+            showStatus('Background image selected.', 'success');
+        });
+
+        function updateGenerateButton() {
+            generateBtn.disabled = !selectedFile || (backgroundMode === 'image' && !selectedBackgroundFile);
+        }
 
         // File upload
         uploadArea.addEventListener('click', () => fileInput.click());
@@ -500,7 +593,7 @@
             }
 
             selectedFile = file;
-            generateBtn.disabled = false;
+            updateGenerateButton();
 
             // Show preview
             const reader = new FileReader();
@@ -510,7 +603,7 @@
             };
             reader.readAsDataURL(file);
 
-            showStatus('Photo uploaded successfully! Choose a background color and click Generate.', 'success');
+            showStatus('Photo uploaded. Choose a color or upload a background image.', 'success');
         }
 
         // Generate ID photo
@@ -524,6 +617,8 @@
             loading.classList.add('show');
             generateBtn.disabled = true;
             previewImage.style.display = 'none';
+            maskPreview.style.display = 'none';
+            maskTitle.style.display = 'none';
             previewPlaceholder.style.display = 'block';
             downloadBtn.style.display = 'none';
 
@@ -531,6 +626,15 @@
             const formData = new FormData();
             formData.append('file', selectedFile);
             formData.append('bg_color', selectedColor);
+            if (backgroundMode === 'image') {
+                if (!selectedBackgroundFile) {
+                    showStatus('Please upload a background image first.', 'error');
+                    loading.classList.remove('show');
+                    updateGenerateButton();
+                    return;
+                }
+                formData.append('bg_image', selectedBackgroundFile);
+            }
 
             try {
                 const response = await fetch('/api/upload', {
@@ -540,23 +644,30 @@
 
                 const data = await response.json();
 
+                if (!response.ok) {
+                    throw new Error(data.detail || 'Failed to generate ID photo.');
+                }
+
                 if (data.success) {
                     // Display result
                     processedImageBase64 = data.image;
                     previewImage.src = `data:image/png;base64,${data.image}`;
                     previewImage.style.display = 'block';
+                    maskPreview.src = `data:image/png;base64,${data.mask}`;
+                    maskPreview.style.display = 'block';
+                    maskTitle.style.display = 'block';
                     previewPlaceholder.style.display = 'none';
                     downloadBtn.style.display = 'flex';
 
                     showStatus(data.message || 'ID photo generated successfully!', 'success');
                 } else {
-                    showStatus('Failed to generate ID photo.', 'error');
+                    showStatus(data.detail || 'Failed to generate ID photo.', 'error');
                 }
             } catch (error) {
                 showStatus(`Error: ${error.message}`, 'error');
             } finally {
                 loading.classList.remove('show');
-                generateBtn.disabled = false;
+                updateGenerateButton();
             }
         });
 
@@ -566,7 +677,7 @@
 
             const link = document.createElement('a');
             link.href = `data:image/png;base64,${processedImageBase64}`;
-            link.download = `id_photo_${selectedColor}.png`;
+            link.download = `id_photo_${backgroundMode === 'image' ? 'custom_background' : selectedColor}.png`;
             link.click();
 
             showStatus('Photo downloaded!', 'success');
