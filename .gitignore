@@ -24,19 +24,45 @@ ENV/
 # Jupyter
 .ipynb_checkpoints/
 
-# Data files (too large for git)
+# Local data, generated outputs, and checkpoints (keep code; omit artifacts)
 source_code/data/
 source_code/results/
-source_code/model/checkpoints/*.pth
+source_code/model/checkpoints/
+
+# Downloaded archives and incomplete downloads
+/*.zip
+/*.7z
+/*.rar
+/*.part
+
+# Local test-photo uploads at the repository root
+/o_*.jpg
+/o_*.jpeg
+/o_*.png
 
 # OS files
 .DS_Store
 Thumbs.db
 
-# Model files (per project requirements - submit link instead)
+# Model weights and exported model binaries (provide download link instead)
 *.pth
 *.pt
+*.ckpt
 *.bin
+*.safetensors
+*.onnx
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Local server-cleanup backups
+.codex_server_cleanup/
+
+# Course materials and private report drafts
+/IERG4320-IEMS5726A_2026-27_ProjectInstructions.pdf
+/IERG4320-IEMS5726A_GroupXXReport.docx
 
 # Temporary files
 *.tmp
